@@ -9,9 +9,9 @@
 #include "pmm.h"
 #include "vmm.h"
 #include "util/functions.h"
-
+#include "memlayout.h"
 #include "spike_interface/spike_utils.h"
-
+uint64 user_stack_bottom = 0x7ffff000 - 4096;
 //
 // handling the syscalls. will call do_syscall() defined in kernel/syscall.c
 //
@@ -58,8 +58,19 @@ void handle_user_page_fault(uint64 mcause, uint64 sepc, uint64 stval) {
       // dynamically increase application stack.
       // hint: first allocate a new physical page, and then, maps the new page to the
       // virtual address that causes the page fault.
-      panic( "You need to implement the operations that actually handle the page fault in lab2_3.\n" );
-
+      //panic( "You need to implement the operations that actually handle the page fault in lab2_3.\n" );
+      {
+        if(user_stack_bottom - stval < 32){
+          uint64 newpage = (uint64)alloc_page();
+        user_vm_map((pagetable_t)current->pagetable, ROUNDDOWN(stval, PGSIZE), PGSIZE, newpage,
+              prot_to_type(PROT_WRITE | PROT_READ, 1));
+          user_stack_bottom -= PGSIZE;
+        }
+        else{
+          sprint("page fault happens at address 0x%lx is illegal!\n", stval);
+          shutdown(-1);
+        }
+      }
       break;
     default:
       sprint("unknown page fault.\n");
