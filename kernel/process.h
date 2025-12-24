@@ -19,7 +19,7 @@ typedef struct trapframe_t {
 }trapframe;
 
 // the extremely simple definition of process, used for begining labs of PKE
-typedef struct process_t {
+typedef struct process {
   // pointing to the stack used in trap handling.
   uint64 kstack;
   // user page table
@@ -30,7 +30,7 @@ typedef struct process_t {
 
 // switch to run user app
 void switch_to(process*);
-
+extern uint64 user_stack_bottom;
 // current running process
 extern process* current;
 

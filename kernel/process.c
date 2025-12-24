@@ -20,7 +20,7 @@
 //Two functions defined in kernel/usertrap.S
 extern char smode_trap_vector[];
 extern void return_to_user(trapframe *, uint64 satp);
-
+uint64 user_stack_bottom = 0x7ffff000 - 4096;
 // current points to the currently running user-mode application.
 process* current = NULL;
 

@@ -11,7 +11,7 @@
 #include "util/functions.h"
 #include "memlayout.h"
 #include "spike_interface/spike_utils.h"
-uint64 user_stack_bottom = 0x7ffff000 - 4096;
+//uint64 user_stack_bottom = 0x7ffff000 - 4096;
 //
 // handling the syscalls. will call do_syscall() defined in kernel/syscall.c
 //
@@ -67,7 +67,7 @@ void handle_user_page_fault(uint64 mcause, uint64 sepc, uint64 stval) {
           user_stack_bottom -= PGSIZE;
         }
         else{
-          sprint("page fault happens at address 0x%lx is illegal!\n", stval);
+          sprint("this address is not available!\n", stval);
           shutdown(-1);
         }
       }
