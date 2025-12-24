@@ -221,6 +221,54 @@ void user_vm_unmap(pagetable_t page_dir, uint64 va, uint64 size, int free) {
   // (use free_page() defined in pmm.c) the physical pages. lastly, invalidate the PTEs.
   // as naive_free reclaims only one page at a time, you only need to consider one page
   // to make user/app_naive_malloc to behave correctly.
-  panic( "You have to implement user_vm_unmap to free pages using naive_free in lab2_2.\n" );
-
+  //panic( "You have to implement user_vm_unmap to free pages using naive_free in lab2_2.\n" );
+  // Check parameters
+  if (size == 0 || (va % PGSIZE) != 0) {
+    return;  // Invalid parameters
+  }
+  
+  uint64 a = va;
+  uint64 last = va + size;
+  pte_t *pte;
+  
+  // Unmap all pages in the range
+  for (; a < last; a += PGSIZE) {
+    uint64 offset = a & 0xFFF;
+    uint64 vpn[3];
+    vpn[2] = (a >> 30) & 0x1FF;
+    vpn[1] = (a >> 21) & 0x1FF;
+    vpn[0] = (a >> 12) & 0x1FF;
+    
+    pte_t *current_table = (pte_t *)page_dir;
+    
+    // Walk 3-level page table
+    for (int level = 2; level >= 0; level--) {
+      pte = &current_table[vpn[level]];
+      
+      if (pte == 0 || (*pte & PTE_V) == 0) {
+        // Page table entry not valid
+        break;
+      }
+      
+      if (level == 0) {
+        // Leaf PTE found
+        if (free) {
+          uint64 pa = (*pte >> 10) << 12;  // Physical page address
+          
+          // Free physical page
+          if (pa != 0) {
+            free_page((void *)pa);
+          }
+        }
+        
+        // Clear PTE
+        *pte = 0;
+        break;
+      }
+      
+      // Get next level page table
+      uint64 next_table_pa = (*pte >> 10) << 12;
+      current_table = (pte_t *)next_table_pa;
+    }
+  }
 }
