@@ -159,8 +159,45 @@ void *user_va_to_pa(pagetable_t page_dir, void *va) {
   // (va & (1<<PGSHIFT -1)) means computing the offset of "va" inside its page.
   // Also, it is possible that "va" is not mapped at all. in such case, we can find
   // invalid PTE, and should return NULL.
-  panic( "You have to implement user_va_to_pa (convert user va to pa) to print messages in lab2_1.\n" );
-
+  //panic( "You have to implement user_va_to_pa (convert user va to pa) to print messages in lab2_1.\n" );
+  uint64 vaddr = (uint64)va;
+  if (vaddr >= MAXVA) {
+    return NULL;
+  }
+  
+  
+  uint64 vpn2 = (vaddr >> 30) & 0x1FF;  // VPN[2]: bits 30-38
+  uint64 vpn1 = (vaddr >> 21) & 0x1FF;  // VPN[1]: bits 21-29
+  uint64 vpn0 = (vaddr >> 12) & 0x1FF;  // VPN[0]: bits 12-20
+  uint64 offset = vaddr & 0xFFF;        // offset: bits 0-11
+  
+  pte_t *pte;
+  
+  
+  pte = &((pte_t *)page_dir)[vpn2];
+  if (pte == 0 || ((*pte & PTE_V) == 0)) {
+    return NULL;  
+  }
+  
+  
+  uint64 next_table_pa = PTE2PA(*pte);
+  pte = &((pte_t *)next_table_pa)[vpn1];
+  if (pte == 0 || ((*pte & PTE_V) == 0)) {
+    return NULL;  // 页表项无效
+  }
+  
+  
+  next_table_pa = PTE2PA(*pte);
+  pte = &((pte_t *)next_table_pa)[vpn0];
+  if (pte == 0 || ((*pte & PTE_V) == 0)) {
+    return NULL;  
+  }
+  
+ 
+  uint64 ppn = (*pte >> 10) & 0xFFFFFFFFF;  
+  uint64 pa = (ppn << 12) | offset;         
+  
+  return (void *)pa;
 }
 
 //
@@ -184,6 +221,54 @@ void user_vm_unmap(pagetable_t page_dir, uint64 va, uint64 size, int free) {
   // (use free_page() defined in pmm.c) the physical pages. lastly, invalidate the PTEs.
   // as naive_free reclaims only one page at a time, you only need to consider one page
   // to make user/app_naive_malloc to behave correctly.
-  panic( "You have to implement user_vm_unmap to free pages using naive_free in lab2_2.\n" );
-
+  //panic( "You have to implement user_vm_unmap to free pages using naive_free in lab2_2.\n" );
+  // Check parameters
+  if (size == 0 || (va % PGSIZE) != 0) {
+    return;  // Invalid parameters
+  }
+  
+  uint64 a = va;
+  uint64 last = va + size;
+  pte_t *pte;
+  
+  // Unmap all pages in the range
+  for (; a < last; a += PGSIZE) {
+    uint64 offset = a & 0xFFF;
+    uint64 vpn[3];
+    vpn[2] = (a >> 30) & 0x1FF;
+    vpn[1] = (a >> 21) & 0x1FF;
+    vpn[0] = (a >> 12) & 0x1FF;
+    
+    pte_t *current_table = (pte_t *)page_dir;
+    
+    // Walk 3-level page table
+    for (int level = 2; level >= 0; level--) {
+      pte = &current_table[vpn[level]];
+      
+      if (pte == 0 || (*pte & PTE_V) == 0) {
+        // Page table entry not valid
+        break;
+      }
+      
+      if (level == 0) {
+        // Leaf PTE found
+        if (free) {
+          uint64 pa = (*pte >> 10) << 12;  // Physical page address
+          
+          // Free physical page
+          if (pa != 0) {
+            free_page((void *)pa);
+          }
+        }
+        
+        // Clear PTE
+        *pte = 0;
+        break;
+      }
+      
+      // Get next level page table
+      uint64 next_table_pa = (*pte >> 10) << 12;
+      current_table = (pte_t *)next_table_pa;
+    }
+  }
 }
