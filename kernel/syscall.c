@@ -215,6 +215,54 @@ ssize_t sys_user_unlink(char * vfn){
   return do_unlink(pfn);
 }
 
+ssize_t sys_user_rcwd(char *pathva) {
+  assert(current && current->pfiles && pathva);
+  char *pathpa = (char*)user_va_to_pa((pagetable_t)(current->pagetable), (void*)pathva);
+  char tmp[MAX_PATH_LEN];
+  // build path from current->pfiles->cwd
+  struct dentry *d = current->pfiles->cwd;
+  if (d == NULL) {
+    strcpy(tmp, "/");
+  } else if (d == vfs_root_dentry) {
+    strcpy(tmp, "/");
+  } else {
+    // collect names up to root
+    char names[16][MAX_DENTRY_NAME_LEN];
+    int n = 0;
+    struct dentry *cur = d;
+    while (cur && cur->parent) {
+      if (n < 16) strcpy(names[n++], cur->name);
+      cur = cur->parent;
+    }
+    if (n == 0) strcpy(tmp, "/");
+    else {
+      tmp[0] = '\0';
+      for (int i = n - 1; i >= 0; --i) {
+        strcat(tmp, "/");
+        strcat(tmp, names[i]);
+      }
+    }
+  }
+  strcpy(pathpa, tmp);
+  return 0;
+}
+
+// change current working directory to given path (relative or absolute)
+ssize_t sys_user_ccwd(char *pathva) {
+  assert(current && current->pfiles && pathva);
+  char *pathpa = (char*)user_va_to_pa((pagetable_t)(current->pagetable), (void*)pathva);
+  char miss_name[MAX_PATH_LEN];
+  struct dentry *parent = NULL;
+  if (pathpa[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
+
+  struct dentry *d = lookup_final_dentry(pathpa, &parent, miss_name);
+  if (!d) return -1;
+  if (d->dentry_inode->type != DIR_I) return -1;
+
+  current->pfiles->cwd = d;
+  return 0;
+}
 //
 // [a0]: the syscall number; [a1] ... [a7]: arguments to the syscalls.
 // returns the code of success, (e.g., 0 means success, fail for otherwise)
@@ -263,6 +311,10 @@ long do_syscall(long a0, long a1, long a2, long a3, long a4, long a5, long a6, l
       return sys_user_link((char *)a1, (char *)a2);
     case SYS_user_unlink:
       return sys_user_unlink((char *)a1);
+    case SYS_user_rcwd:
+      return sys_user_rcwd((char *)a1);
+    case SYS_user_ccwd:
+      return sys_user_ccwd((char *)a1);
     default:
       panic("Unknown syscall %ld \n", a0);
   }

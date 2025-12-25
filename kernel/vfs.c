@@ -9,7 +9,7 @@
 #include "util/string.h"
 #include "util/types.h"
 #include "util/hash_table.h"
-
+#include "process.h"
 struct dentry *vfs_root_dentry;               // system root direntry
 struct super_block *vfs_sb_list[MAX_MOUNTS];  // system superblock list
 struct device *vfs_dev_list[MAX_VFS_DEV];     // system device list in vfs layer
@@ -49,7 +49,7 @@ int vfs_init() {
 struct super_block *vfs_mount(const char *dev_name, int mnt_type) {
   // device pointer
   struct device *p_device = NULL;
-
+  struct dentry *parent = NULL;
   // find the device entry in vfs_device_list named as dev_name
   for (int i = 0; i < MAX_VFS_DEV; ++i) {
     p_device = vfs_dev_list[i];
@@ -109,7 +109,10 @@ struct super_block *vfs_mount(const char *dev_name, int mnt_type) {
 // return: the file pointer to the opened file.
 //
 struct file *vfs_open(const char *path, int flags) {
-  struct dentry *parent = vfs_root_dentry; // we start the path lookup from root.
+  struct dentry *parent = NULL;
+  // if path is absolute, start from root; otherwise start from current cwd
+  if (path && path[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
   char miss_name[MAX_PATH_LEN];
 
   // path lookup.
@@ -183,7 +186,6 @@ struct file *vfs_open(const char *path, int flags) {
 
   return file;
 }
-
 //
 // read content from "file" starting from file->offset, and store it in "buf".
 // return: the number of bytes actually read
@@ -260,12 +262,13 @@ int vfs_disk_stat(struct file *file, struct istat *istat) {
 // return: -1 on failure, 0 on success.
 //
 int vfs_link(const char *oldpath, const char *newpath) {
-  struct dentry *parent = vfs_root_dentry;
+  struct dentry *parent = NULL;
   char miss_name[MAX_PATH_LEN];
 
-  // lookup oldpath
-  struct dentry *old_file_dentry =
-      lookup_final_dentry(oldpath, &parent, miss_name);
+  // lookup oldpath (start from root if absolute, else from cwd)
+  if (oldpath && oldpath[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
+  struct dentry *old_file_dentry = lookup_final_dentry(oldpath, &parent, miss_name);
   if (!old_file_dentry) {
     sprint("vfs_link: cannot find the file!\n");
     return -1;
@@ -276,11 +279,12 @@ int vfs_link(const char *oldpath, const char *newpath) {
     return -1;
   }
 
-  parent = vfs_root_dentry;
-  // lookup the newpath
+  parent = NULL;
+  // lookup the newpath (start from root if absolute, else from cwd)
+  if (newpath && newpath[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
   // note that parent is changed to be the last directory entry to be accessed
-  struct dentry *new_file_dentry =
-      lookup_final_dentry(newpath, &parent, miss_name);
+  struct dentry *new_file_dentry = lookup_final_dentry(newpath, &parent, miss_name);
   if (new_file_dentry) {
     sprint("vfs_link: the new file already exists!\n");
     return -1;
@@ -310,8 +314,11 @@ int vfs_link(const char *oldpath, const char *newpath) {
 // return: -1 on failure, 0 on success.
 //
 int vfs_unlink(const char *path) {
-  struct dentry *parent = vfs_root_dentry;
+  struct dentry *parent = NULL;
   char miss_name[MAX_PATH_LEN];
+
+  if (path && path[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
 
   // lookup the file, find its parent direntry
   struct dentry *file_dentry = lookup_final_dentry(path, &parent, miss_name);
@@ -349,6 +356,8 @@ int vfs_unlink(const char *path) {
     hash_erase_vinode(unlinked_vinode);
     free_page(unlinked_vinode);  // free the vinode
   }
+  
+
   
 
   return 0;
@@ -399,8 +408,11 @@ int vfs_close(struct file *file) {
 // open a dir at vfs layer. the directory must exist on disk.
 //
 struct file *vfs_opendir(const char *path) {
-  struct dentry *parent = vfs_root_dentry;
+  struct dentry *parent = NULL;
   char miss_name[MAX_PATH_LEN];
+
+  if (path && path[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
 
   // lookup the dir
   struct dentry *file_dentry = lookup_final_dentry(path, &parent, miss_name);
@@ -443,8 +455,11 @@ int vfs_readdir(struct file *file, struct dir *dir) {
 // and its parent directory must exist.
 //
 int vfs_mkdir(const char *path) {
-  struct dentry *parent = vfs_root_dentry;
+  struct dentry *parent = NULL;
   char miss_name[MAX_PATH_LEN];
+
+  if (path && path[0] == '/') parent = vfs_root_dentry;
+  else parent = current->pfiles->cwd;
 
   // lookup the dir, find its parent direntry
   struct dentry *file_dentry = lookup_final_dentry(path, &parent, miss_name);
@@ -523,6 +538,20 @@ struct dentry *lookup_final_dentry(const char *path, struct dentry **parent,
 
   while (token != NULL) {
     *parent = this;
+    // handle special tokens
+    if (strcmp(token, ".") == 0) {
+      token = strtok(NULL, "/");
+      continue;
+    }
+    if (strcmp(token, "..") == 0) {
+      if ((*parent) && (*parent)->parent)
+        this = (*parent)->parent;
+      else
+        this = (*parent);
+      token = strtok(NULL, "/");
+      continue;
+    }
+
     this = hash_get_dentry((*parent), token);  // try hash first
     if (this == NULL) {
       // if not found in hash, try to find it in the directory
