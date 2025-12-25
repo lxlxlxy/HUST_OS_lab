@@ -235,8 +235,30 @@ int do_fork( process* parent)
         // address region of child to the physical pages that actually store the code
         // segment of parent process.
         // DO NOT COPY THE PHYSICAL PAGES, JUST MAP THEM.
-        panic( "You need to implement the code segment mapping of child in lab3_1.\n" );
-
+        //panic( "You need to implement the code segment mapping of child in lab3_1.\n" );
+        {uint64 code_va = parent->mapped_info[i].va;
+    uint64 npages = parent->mapped_info[i].npages;
+    
+    
+    for (uint64 j = 0; j < npages; j++) {
+        uint64 va = code_va + j * PGSIZE;
+        
+        
+        uint64 pa = lookup_pa(parent->pagetable, va);
+        if (pa == 0) {
+            panic("failed to find physical address for code segment!\n");
+        }
+        
+        
+        user_vm_map(child->pagetable, va, PGSIZE, pa,
+                   prot_to_type(PROT_READ | PROT_EXEC, 1));
+        
+       
+        if (j == 0) {  
+            sprint("do_fork map code segment at pa:%lx of parent to child at va:%lx.\n",
+                   pa, va);
+        }
+    }}
         // after mapping, register the vm region (do not delete codes below!)
         child->mapped_info[child->total_mapped_region].va = parent->mapped_info[i].va;
         child->mapped_info[child->total_mapped_region].npages =
