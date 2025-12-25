@@ -232,36 +232,39 @@ int do_fork( process* parent)
         // segment of parent process.
         // DO NOT COPY THE PHYSICAL PAGES, JUST MAP THEM.
         //panic( "You need to implement the code segment mapping of child in lab3_1.\n" );
-        {uint64 code_va = parent->mapped_info[i].va;
-    uint64 npages = parent->mapped_info[i].npages;
-    
-    
-    for (uint64 j = 0; j < npages; j++) {
-        uint64 va = code_va + j * PGSIZE;
-        
-        
-        uint64 pa = lookup_pa(parent->pagetable, va);
-        if (pa == 0) {
-            panic("failed to find physical address for code segment!\n");
+        for( int j=0; j<parent->mapped_info[i].npages; j++ ){
+            uint64 addr = lookup_pa(parent->pagetable, parent->mapped_info[i].va+j*PGSIZE);
+
+            map_pages(child->pagetable, parent->mapped_info[i].va+j*PGSIZE, PGSIZE,
+                    addr, prot_to_type(PROT_WRITE | PROT_READ | PROT_EXEC, 1));
+
+            sprint( "do_fork map code segment at pa:%lx of parent to child at va:%lx.\n",
+                    addr, parent->mapped_info[i].va+j*PGSIZE );
         }
-        
-        
-        user_vm_map(child->pagetable, va, PGSIZE, pa,
-                   prot_to_type(PROT_READ | PROT_EXEC, 1));
-        
-       
-        if (j == 0) {  
-            sprint("do_fork map code segment at pa:%lx of parent to child at va:%lx.\n",
-                   pa, va);
-        }
-    }}
+
         // after mapping, register the vm region (do not delete codes below!)
         child->mapped_info[child->total_mapped_region].va = parent->mapped_info[i].va;
-        child->mapped_info[child->total_mapped_region].npages =
+        child->mapped_info[child->total_mapped_region].npages = 
           parent->mapped_info[i].npages;
         child->mapped_info[child->total_mapped_region].seg_type = CODE_SEGMENT;
         child->total_mapped_region++;
         break;
+      case DATA_SEGMENT:
+        for( int j=0; j<parent->mapped_info[i].npages; j++ ){
+            uint64 addr = lookup_pa(parent->pagetable, parent->mapped_info[i].va+j*PGSIZE);
+            char *newaddr = alloc_page(); memcpy(newaddr, (void *)addr, PGSIZE);
+            map_pages(child->pagetable, parent->mapped_info[i].va+j*PGSIZE, PGSIZE,
+                    (uint64)newaddr, prot_to_type(PROT_WRITE | PROT_READ, 1));
+        }
+
+        // after mapping, register the vm region (do not delete codes below!)
+        child->mapped_info[child->total_mapped_region].va = parent->mapped_info[i].va;
+        child->mapped_info[child->total_mapped_region].npages = 
+          parent->mapped_info[i].npages;
+        child->mapped_info[child->total_mapped_region].seg_type = DATA_SEGMENT;
+        child->total_mapped_region++;
+        break;
+
     }
   }
 
@@ -271,4 +274,34 @@ int do_fork( process* parent)
   insert_to_ready_queue( child );
 
   return child->pid;
+}
+// start virtual address of our simple heap.
+
+// wait child process exit
+// pid == -1 means waiting for any child to exit
+// pid > 0 means waiting for the child whose pid
+// equal to the parameter to exit
+int wait(int pid) {
+    while (1) {
+        int has_child = 0;
+
+        for (int i = 0; i < NPROC; i++) {
+            if (procs[i].parent != current)
+                continue;
+
+            has_child = 1;
+
+            if (pid == -1 || pid == procs[i].pid) {
+                if (procs[i].status == ZOMBIE) {
+                    procs[i].status = FREE;
+                    return procs[i].pid;
+                }
+            }
+        }
+
+        if (!has_child)
+            return -1;
+        current->status = BLOCKED;
+        schedule();
+    }
 }

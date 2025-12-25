@@ -105,5 +105,5 @@ int do_fork(process* parent);
 
 // current running process
 extern process* current;
-
+int wait(int);
 #endif
