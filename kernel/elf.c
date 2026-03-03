@@ -222,6 +222,42 @@ elf_status elf_load(elf_ctx *ctx) {
   return EL_OK;
 }
 
+static void load_debug_line_section(elf_ctx *ctx) {
+  elf_info *msg = (elf_info *)ctx->info;
+  process *p = msg->p;
+  p->debugline = 0;
+  p->dir = 0;
+  p->file = 0;
+  p->line = 0;
+  p->line_ind = 0;
+
+  if (ctx->ehdr.shoff == 0 || ctx->ehdr.shnum == 0 || ctx->ehdr.shstrndx >= ctx->ehdr.shnum) return;
+
+  elf_sect_header shstr;
+  uint64 shstr_off = ctx->ehdr.shoff + ((uint64)ctx->ehdr.shstrndx * sizeof(elf_sect_header));
+  if (elf_fpread(ctx, &shstr, sizeof(shstr), shstr_off) != sizeof(shstr)) return;
+  if (shstr.size == 0 || shstr.size > USER_DEBUG_INFO_SIZE) return;
+
+  char *shstrtab = (char *)USER_DEBUG_INFO;
+  if (elf_fpread(ctx, shstrtab, shstr.size, shstr.offset) != shstr.size) return;
+
+  for (uint64 i = 0; i < ctx->ehdr.shnum; i++) {
+    elf_sect_header sh;
+    uint64 sh_off = ctx->ehdr.shoff + (i * sizeof(elf_sect_header));
+    if (elf_fpread(ctx, &sh, sizeof(sh), sh_off) != sizeof(sh)) return;
+    if (sh.name >= shstr.size) continue;
+
+    const char *sec_name = shstrtab + sh.name;
+    if (strcmp(sec_name, ".debug_line") != 0) continue;
+    if (sh.size == 0 || sh.size > USER_DEBUG_INFO_SIZE) return;
+
+    char *debug_line = (char *)USER_DEBUG_INFO;
+    if (elf_fpread(ctx, debug_line, sh.size, sh.offset) != sh.size) return;
+    make_addr_line(ctx, debug_line, sh.size);
+    return;
+  }
+}
+
 typedef union {
   uint64 buf[MAX_CMDLINE_ARGS];
   char *argv[MAX_CMDLINE_ARGS];
@@ -276,6 +312,9 @@ void load_bincode_from_host_elf(process *p) {
 
   // load elf. elf_load() is defined above.
   if (elf_load(&elfloader) != EL_OK) panic("Fail on loading elf.\n");
+
+  // parse .debug_line for source file/line mapping used by runtime error reporting.
+  load_debug_line_section(&elfloader);
 
   // entry (virtual, also physical in lab1_x) address
   p->trapframe->epc = elfloader.ehdr.entry;

@@ -39,5 +39,6 @@ typedef struct process_t {
 void switch_to(process*);
 
 extern process* current;
+void print_user_runtime_error(uint64 fault_pc);
 
 #endif

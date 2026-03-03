@@ -20,4 +20,8 @@
 // the trap frame used to assemble the user "process"
 #define USER_TRAP_FRAME 0x81300000
 
+// buffer used to hold user ELF .debug_line and parsed mapping tables
+#define USER_DEBUG_INFO 0x81400000
+#define USER_DEBUG_INFO_SIZE 0x00100000
+
 #endif
