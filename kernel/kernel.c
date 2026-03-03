@@ -44,6 +44,7 @@ void load_user_program(process *proc) {
   // allocate a page to store page directory. added @lab2_1
   proc->pagetable = (pagetable_t)alloc_page();
   memset((void *)proc->pagetable, 0, PGSIZE);
+  process_heap_init(proc);
 
   // allocate pages to both user-kernel stack and user app itself. added @lab2_1
   proc->kstack = (uint64)alloc_page() + PGSIZE;   //user kernel stack top

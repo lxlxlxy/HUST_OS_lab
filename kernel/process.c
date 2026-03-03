@@ -24,8 +24,25 @@ extern void return_to_user(trapframe *, uint64 satp);
 // current points to the currently running user-mode application.
 process* current = NULL;
 
-// points to the first free page in our simple heap. added @lab2_2
-uint64 g_ufree_page = USER_FREE_ADDRESS_START;
+void process_heap_init(process* proc) {
+  assert(proc);
+  proc->heap_next_page = USER_FREE_ADDRESS_START;
+  for (int i = 0; i < USER_HEAP_MAX_PAGES; i++) {
+    proc->heap_pages[i].va = 0;
+    proc->heap_pages[i].pa = 0;
+    proc->heap_pages[i].in_use = 0;
+    proc->heap_pages[i].first_block = -1;
+  }
+  for (int i = 0; i < USER_HEAP_MAX_BLOCKS; i++) {
+    proc->heap_blocks[i].va = 0;
+    proc->heap_blocks[i].size = 0;
+    proc->heap_blocks[i].in_use = 0;
+    proc->heap_blocks[i].is_free = 0;
+    proc->heap_blocks[i].page_idx = -1;
+    proc->heap_blocks[i].prev = -1;
+    proc->heap_blocks[i].next = -1;
+  }
+}
 
 //
 // switch to a user-mode process
