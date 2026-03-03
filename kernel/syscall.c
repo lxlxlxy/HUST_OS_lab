@@ -17,19 +17,36 @@
 // implement the SYS_user_print syscall
 //
 ssize_t sys_user_print(const char* buf, size_t n) {
-  sprint("hartid = ?: %s\n", buf);
+  sprint("hartid = %d: %s", read_tp(), buf);
   return 0;
+}
+
+static volatile int g_exited[NCPU] = {0};
+
+static int all_exited(void) {
+  for (int i = 0; i < NCPU; i++) {
+    if (!g_exited[i]) return 0;
+  }
+  return 1;
 }
 
 //
 // implement the SYS_user_exit syscall
 //
 ssize_t sys_user_exit(uint64 code) {
-  sprint("hartid = ?: User exit with code:%d.\n", code);
-  // in lab1, PKE considers only one app (one process). 
-  // therefore, shutdown the system when the app calls exit()
-  sprint("hartid = ?: shutdown with code:%d.\n", code);
-  shutdown(code);
+  int hartid = read_tp();
+  sprint("hartid = %d: User exit with code:%d.\n", hartid, code);
+  g_exited[hartid] = 1;
+
+  // Let hart0 be responsible for global shutdown after all harts exit.
+  if (hartid == 0) {
+    while (!all_exited()) asm volatile("wfi");
+    sprint("hartid = 0: shutdown with code:%d.\n", code);
+    shutdown(code);
+  }
+
+  while (1) asm volatile("wfi");
+  return 0;
 }
 
 //
