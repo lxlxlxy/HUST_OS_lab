@@ -21,18 +21,19 @@
 extern char smode_trap_vector[];
 extern void return_to_user(trapframe *, uint64 satp);
 
-// current points to the currently running user-mode application.
-process* current = NULL;
+// current points to the currently running user-mode application of each hart.
+process* current[NCPU] = {0};
 
-// points to the first free page in our simple heap. added @lab2_2
-uint64 g_ufree_page = USER_FREE_ADDRESS_START;
+process *myproc() {
+  return current[read_tp()];
+}
 
 //
 // switch to a user-mode process
 //
 void switch_to(process* proc) {
   assert(proc);
-  current = proc;
+  current[read_tp()] = proc;
 
   // write the smode_trap_vector (64-bit func. address) defined in kernel/strap_vector.S
   // to the stvec privilege register, such that trap handler pointed by smode_trap_vector
@@ -44,6 +45,7 @@ void switch_to(process* proc) {
   proc->trapframe->kernel_sp = proc->kstack;      // process's kernel stack
   proc->trapframe->kernel_satp = read_csr(satp);  // kernel page table
   proc->trapframe->kernel_trap = (uint64)smode_trap_handler;
+  proc->trapframe->kernel_hartid = read_tp();
 
   // SSTATUS_SPP and SSTATUS_SPIE are defined in kernel/riscv.h
   // set S Previous Privilege mode (the SSTATUS_SPP bit in sstatus register) to User mode.

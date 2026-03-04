@@ -42,6 +42,9 @@ smode_trap_vector:
     csrw satp, t1
     sfence.vma zero, zero
 
+    # restore kernel tp as hartid so C code can index per-hart state safely.
+    ld tp, 280(a0)
+
     # jump to smode_trap_handler() that is defined in kernel/trap.c
     jr t0
 

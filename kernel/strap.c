@@ -62,7 +62,7 @@ void handle_user_page_fault(uint64 mcause, uint64 sepc, uint64 stval) {
       {
         if(user_stack_bottom - stval < 32){
           uint64 newpage = (uint64)alloc_page();
-        user_vm_map((pagetable_t)current->pagetable, ROUNDDOWN(stval, PGSIZE), PGSIZE, newpage,
+        user_vm_map((pagetable_t)myproc()->pagetable, ROUNDDOWN(stval, PGSIZE), PGSIZE, newpage,
               prot_to_type(PROT_WRITE | PROT_READ, 1));
           user_stack_bottom -= PGSIZE;
         }
@@ -83,13 +83,15 @@ void handle_user_page_fault(uint64 mcause, uint64 sepc, uint64 stval) {
 // in S-mode.
 //
 void smode_trap_handler(void) {
+  process *p = myproc();
+
   // make sure we are in User mode before entering the trap handling.
   // we will consider other previous case in lab1_3 (interrupt).
   if ((read_csr(sstatus) & SSTATUS_SPP) != 0) panic("usertrap: not from user mode");
 
-  assert(current);
+  assert(p);
   // save user process counter.
-  current->trapframe->epc = read_csr(sepc);
+  p->trapframe->epc = read_csr(sepc);
 
   // if the cause of trap is syscall from user application.
   // read_csr() and CAUSE_USER_ECALL are macros defined in kernel/riscv.h
@@ -98,7 +100,7 @@ void smode_trap_handler(void) {
   // use switch-case instead of if-else, as there are many cases since lab2_3.
   switch (cause) {
     case CAUSE_USER_ECALL:
-      handle_syscall(current->trapframe);
+      handle_syscall(p->trapframe);
       break;
     case CAUSE_MTIMER_S_TRAP:
       handle_mtimer_trap();
@@ -117,5 +119,5 @@ void smode_trap_handler(void) {
   }
 
   // continue (come back to) the execution of current process.
-  switch_to(current);
+  switch_to(p);
 }
