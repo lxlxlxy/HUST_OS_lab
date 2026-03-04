@@ -195,7 +195,7 @@ int do_fork( process* parent)
         memcpy( (void*)lookup_pa(child->pagetable, child->mapped_info[STACK_SEGMENT].va),
           (void*)lookup_pa(parent->pagetable, parent->mapped_info[i].va), PGSIZE );
         break;
-      case HEAP_SEGMENT:
+      case HEAP_SEGMENT: {
         // build a same heap for child process.
 
         // convert free_pages_address into a filter to skip reclaimed blocks in the heap
@@ -225,6 +225,7 @@ int do_fork( process* parent)
         // copy the heap manager from parent to child
         memcpy((void*)&child->user_heap, (void*)&parent->user_heap, sizeof(parent->user_heap));
         break;
+      }
       case CODE_SEGMENT:
         // TODO (lab3_1): implment the mapping of child code segment to parent's
         // code segment.
@@ -275,4 +276,67 @@ int do_fork( process* parent)
   insert_to_ready_queue( child );
 
   return child->pid;
+}
+
+//
+// implements exec syscall in kernel.
+// it replaces the current process image with the target executable.
+//
+int do_exec(char *path) {
+  if (path == 0) return -1;
+
+  process new_image;
+  memset(&new_image, 0, sizeof(new_image));
+
+  new_image.trapframe = (trapframe *)alloc_page();
+  if (new_image.trapframe == 0) return -1;
+  memset(new_image.trapframe, 0, sizeof(trapframe));
+
+  new_image.pagetable = (pagetable_t)alloc_page();
+  if (new_image.pagetable == 0) return -1;
+  memset((void *)new_image.pagetable, 0, PGSIZE);
+
+  new_image.mapped_info = (mapped_region *)alloc_page();
+  if (new_image.mapped_info == 0) return -1;
+  memset(new_image.mapped_info, 0, PGSIZE);
+
+  uint64 user_stack = (uint64)alloc_page();
+  if (user_stack == 0) return -1;
+
+  new_image.trapframe->regs.sp = USER_STACK_TOP;
+  user_vm_map(new_image.pagetable, USER_STACK_TOP - PGSIZE, PGSIZE, user_stack,
+              prot_to_type(PROT_WRITE | PROT_READ, 1));
+  new_image.mapped_info[STACK_SEGMENT].va = USER_STACK_TOP - PGSIZE;
+  new_image.mapped_info[STACK_SEGMENT].npages = 1;
+  new_image.mapped_info[STACK_SEGMENT].seg_type = STACK_SEGMENT;
+
+  user_vm_map(new_image.pagetable, (uint64)new_image.trapframe, PGSIZE,
+              (uint64)new_image.trapframe, prot_to_type(PROT_WRITE | PROT_READ, 0));
+  new_image.mapped_info[CONTEXT_SEGMENT].va = (uint64)new_image.trapframe;
+  new_image.mapped_info[CONTEXT_SEGMENT].npages = 1;
+  new_image.mapped_info[CONTEXT_SEGMENT].seg_type = CONTEXT_SEGMENT;
+
+  user_vm_map(new_image.pagetable, (uint64)trap_sec_start, PGSIZE, (uint64)trap_sec_start,
+              prot_to_type(PROT_READ | PROT_EXEC, 0));
+  new_image.mapped_info[SYSTEM_SEGMENT].va = (uint64)trap_sec_start;
+  new_image.mapped_info[SYSTEM_SEGMENT].npages = 1;
+  new_image.mapped_info[SYSTEM_SEGMENT].seg_type = SYSTEM_SEGMENT;
+
+  new_image.user_heap.heap_top = USER_FREE_ADDRESS_START;
+  new_image.user_heap.heap_bottom = USER_FREE_ADDRESS_START;
+  new_image.user_heap.free_pages_count = 0;
+  new_image.mapped_info[HEAP_SEGMENT].va = USER_FREE_ADDRESS_START;
+  new_image.mapped_info[HEAP_SEGMENT].npages = 0;
+  new_image.mapped_info[HEAP_SEGMENT].seg_type = HEAP_SEGMENT;
+  new_image.total_mapped_region = 4;
+
+  if (load_bincode_from_host_elf_path(&new_image, path) < 0) return -1;
+
+  current->trapframe = new_image.trapframe;
+  current->pagetable = new_image.pagetable;
+  current->mapped_info = new_image.mapped_info;
+  current->user_heap = new_image.user_heap;
+  current->total_mapped_region = new_image.total_mapped_region;
+
+  return 0;
 }

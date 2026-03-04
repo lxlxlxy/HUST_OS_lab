@@ -8,12 +8,18 @@
 #include "riscv.h"
 #include "vmm.h"
 #include "pmm.h"
+#include "vfs.h"
 #include "spike_interface/spike_utils.h"
 
 typedef struct elf_info_t {
   spike_file_t *f;
+  struct file *vf;
+  int source;
   process *p;
 } elf_info;
+
+#define ELF_FROM_SPIKE 0
+#define ELF_FROM_VFS   1
 
 //
 // the implementation of allocater. allocates memory space for later segment loading.
@@ -38,6 +44,10 @@ static void *elf_alloc_mb(elf_ctx *ctx, uint64 elf_pa, uint64 elf_va, uint64 siz
 //
 static uint64 elf_fpread(elf_ctx *ctx, void *dest, uint64 nb, uint64 offset) {
   elf_info *msg = (elf_info *)ctx->info;
+  if (msg->source == ELF_FROM_VFS) {
+    if (vfs_lseek(msg->vf, offset, SEEK_SET) < 0) return 0;
+    return vfs_read(msg->vf, dest, nb);
+  }
   // call spike file utility to load the content of elf file into memory.
   // spike_file_pread will read the elf file (msg->f) from offset to memory (indicated by
   // *dest) for nb bytes.
@@ -136,6 +146,60 @@ static size_t parse_args(arg_buf *arg_bug_msg) {
 //
 // load the elf of user application, by using the spike file interface.
 //
+int load_bincode_from_host_elf_path(process *p, const char *path) {
+  sprint("Application: %s\n", path);
+  //elf loading. elf_ctx is defined in kernel/elf.h, used to track the loading process.
+  elf_ctx elfloader;
+  // elf_info is defined above, used to tie the elf file and its corresponding process.
+  elf_info info;
+
+  info.f = 0;
+  info.vf = 0;
+  info.source = ELF_FROM_SPIKE;
+  info.p = p;
+
+  if (path[0] == '/') {
+    info.vf = vfs_open(path, O_RDONLY);
+    if (info.vf != 0) info.source = ELF_FROM_VFS;
+  }
+
+  if (info.vf == 0) {
+    info.f = spike_file_open(path, O_RDONLY, 0);
+    // IS_ERR_VALUE is a macro defined in spike_interface/spike_htif.h
+    if (IS_ERR_VALUE(info.f)) return -1;
+  }
+
+  // init elfloader context. elf_init() is defined above.
+  if (elf_init(&elfloader, &info) != EL_OK) {
+    if (info.source == ELF_FROM_VFS)
+      vfs_close(info.vf);
+    else
+      spike_file_close(info.f);
+    return -1;
+  }
+
+  // load elf. elf_load() is defined above.
+  if (elf_load(&elfloader) != EL_OK) {
+    if (info.source == ELF_FROM_VFS)
+      vfs_close(info.vf);
+    else
+      spike_file_close(info.f);
+    return -1;
+  }
+
+  // entry (virtual, also physical in lab1_x) address
+  p->trapframe->epc = elfloader.ehdr.entry;
+
+  // close the host spike file
+  if (info.source == ELF_FROM_VFS)
+    vfs_close(info.vf);
+  else
+    spike_file_close(info.f);
+
+  sprint("Application program entry point (virtual address): 0x%lx\n", p->trapframe->epc);
+  return 0;
+}
+
 void load_bincode_from_host_elf(process *p) {
   arg_buf arg_bug_msg;
 
@@ -143,30 +207,6 @@ void load_bincode_from_host_elf(process *p) {
   size_t argc = parse_args(&arg_bug_msg);
   if (!argc) panic("You need to specify the application program!\n");
 
-  sprint("Application: %s\n", arg_bug_msg.argv[0]);
-
-  //elf loading. elf_ctx is defined in kernel/elf.h, used to track the loading process.
-  elf_ctx elfloader;
-  // elf_info is defined above, used to tie the elf file and its corresponding process.
-  elf_info info;
-
-  info.f = spike_file_open(arg_bug_msg.argv[0], O_RDONLY, 0);
-  info.p = p;
-  // IS_ERR_VALUE is a macro defined in spike_interface/spike_htif.h
-  if (IS_ERR_VALUE(info.f)) panic("Fail on openning the input application program.\n");
-
-  // init elfloader context. elf_init() is defined above.
-  if (elf_init(&elfloader, &info) != EL_OK)
-    panic("fail to init elfloader.\n");
-
-  // load elf. elf_load() is defined above.
-  if (elf_load(&elfloader) != EL_OK) panic("Fail on loading elf.\n");
-
-  // entry (virtual, also physical in lab1_x) address
-  p->trapframe->epc = elfloader.ehdr.entry;
-
-  // close the host spike file
-  spike_file_close( info.f );
-
-  sprint("Application program entry point (virtual address): 0x%lx\n", p->trapframe->epc);
+  if (load_bincode_from_host_elf_path(p, arg_bug_msg.argv[0]) < 0)
+    panic("Fail on openning or loading the input application program.\n");
 }
