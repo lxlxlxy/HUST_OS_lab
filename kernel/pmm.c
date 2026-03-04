@@ -14,6 +14,7 @@ extern uint64 g_mem_size;
 
 static uint64 free_mem_start_addr;  //beginning address of free memory
 static uint64 free_mem_end_addr;    //end address of free memory (not included)
+static uint16 g_page_refcnt[PKE_MAX_ALLOWABLE_RAM / PGSIZE];
 
 typedef struct node {
   struct node *next;
@@ -22,14 +23,20 @@ typedef struct node {
 // g_free_mem_list is the head of the list of free physical memory pages
 static list_node g_free_mem_list;
 
+static inline uint64 page_index(uint64 pa) {
+  return (pa - free_mem_start_addr) / PGSIZE;
+}
+
 //
 // actually creates the freepage list. each page occupies 4KB (PGSIZE), i.e., small page.
 // PGSIZE is defined in kernel/riscv.h, ROUNDUP is defined in util/functions.h.
 //
 static void create_freepage_list(uint64 start, uint64 end) {
   g_free_mem_list.next = 0;
-  for (uint64 p = ROUNDUP(start, PGSIZE); p + PGSIZE < end; p += PGSIZE)
+  for (uint64 p = ROUNDUP(start, PGSIZE); p + PGSIZE < end; p += PGSIZE) {
+    g_page_refcnt[page_index(p)] = 1;
     free_page( (void *)p );
+  }
 }
 
 //
@@ -38,6 +45,11 @@ static void create_freepage_list(uint64 start, uint64 end) {
 void free_page(void *pa) {
   if (((uint64)pa % PGSIZE) != 0 || (uint64)pa < free_mem_start_addr || (uint64)pa >= free_mem_end_addr)
     panic("free_page 0x%lx \n", pa);
+
+  uint64 idx = page_index((uint64)pa);
+  if (g_page_refcnt[idx] == 0) panic("double free_page 0x%lx\n", pa);
+  g_page_refcnt[idx]--;
+  if (g_page_refcnt[idx] > 0) return;
 
   // insert a physical page to g_free_mem_list
   list_node *n = (list_node *)pa;
@@ -52,8 +64,21 @@ void free_page(void *pa) {
 void *alloc_page(void) {
   list_node *n = g_free_mem_list.next;
   if (n) g_free_mem_list.next = n->next;
+  if (n) g_page_refcnt[page_index((uint64)n)] = 1;
 
   return (void *)n;
+}
+
+void page_ref_inc(void* pa) {
+  if (((uint64)pa % PGSIZE) != 0 || (uint64)pa < free_mem_start_addr || (uint64)pa >= free_mem_end_addr)
+    panic("page_ref_inc 0x%lx\n", pa);
+  g_page_refcnt[page_index((uint64)pa)]++;
+}
+
+uint16 page_ref_count(void* pa) {
+  if (((uint64)pa % PGSIZE) != 0 || (uint64)pa < free_mem_start_addr || (uint64)pa >= free_mem_end_addr)
+    panic("page_ref_count 0x%lx\n", pa);
+  return g_page_refcnt[page_index((uint64)pa)];
 }
 
 //
@@ -83,6 +108,7 @@ void pmm_init() {
     free_mem_end_addr - 1);
 
   sprint("kernel memory manager is initializing ...\n");
+  memset(g_page_refcnt, 0, sizeof(g_page_refcnt));
   // create the list of free pages
   create_freepage_list(free_mem_start_addr, free_mem_end_addr);
 }

@@ -12,6 +12,7 @@
 #include "util/functions.h"
 #include "memlayout.h"
 #include "spike_interface/spike_utils.h"
+#include "string.h"
 uint64 user_stack_bottom = 0x7ffff000 - 4096;
 //
 // handling the syscalls. will call do_syscall() defined in kernel/syscall.c
@@ -55,15 +56,30 @@ void handle_user_page_fault(uint64 mcause, uint64 sepc, uint64 stval) {
   sprint("handle_page_fault: %lx\n", stval);
   switch (mcause) {
     case CAUSE_STORE_PAGE_FAULT:
-      // TODO (lab2_3): implement the operations that solve the page fault to
-      // dynamically increase application stack.
-      // hint: first allocate a new physical page, and then, maps the new page to the
-      // virtual address that causes the page fault.
-      //panic( "You need to implement the operations that actually handle the page fault in lab2_3.\n" );
       {
+        uint64 fault_va = ROUNDDOWN(stval, PGSIZE);
+        pte_t *pte = page_walk(current->pagetable, fault_va, 0);
+
+        // COW page: allocate a private page and remap with write permission.
+        if (pte && (*pte & PTE_V) && (*pte & PTE_COW) && ((*pte & PTE_W) == 0)) {
+          uint64 old_pa = PTE2PA(*pte);
+          uint64 new_pa = (uint64)alloc_page();
+          if (new_pa == 0) panic("COW alloc_page failed.\n");
+
+          memcpy((void *)new_pa, (void *)old_pa, PGSIZE);
+
+          uint64 new_flags = PTE_FLAGS(*pte);
+          new_flags = (new_flags | PTE_W | PTE_D) & (~PTE_COW);
+          *pte = PA2PTE(new_pa) | new_flags;
+          free_page((void*)old_pa);
+          flush_tlb();
+          break;
+        }
+
+        // Not COW: treat it as stack growth.
         if(user_stack_bottom - stval < 32){
           uint64 newpage = (uint64)alloc_page();
-        user_vm_map((pagetable_t)current->pagetable, ROUNDDOWN(stval, PGSIZE), PGSIZE, newpage,
+          user_vm_map((pagetable_t)current->pagetable, fault_va, PGSIZE, newpage,
               prot_to_type(PROT_WRITE | PROT_READ, 1));
           user_stack_bottom -= PGSIZE;
         }

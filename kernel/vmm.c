@@ -68,7 +68,7 @@ pte_t *page_walk(pagetable_t page_dir, uint64 va, int alloc) {
       pt = (pagetable_t)PTE2PA(*pte);
     } else { //PTE invalid (not exist).
       // allocate a page (to be the new pagetable), if alloc == 1
-      if( alloc && ((pt = (pte_t *)alloc_page(1)) != 0) ){
+      if( alloc && ((pt = (pte_t *)alloc_page()) != 0) ){
         memset(pt, 0, PGSIZE);
         // writes the physical address of newly allocated page to pte, to establish the
         // page table tree.
@@ -214,62 +214,19 @@ void user_vm_map(pagetable_t page_dir, uint64 va, uint64 size, uint64 pa, int pe
 // reclaim the physical pages if free!=0
 //
 void user_vm_unmap(pagetable_t page_dir, uint64 va, uint64 size, int free) {
-  // TODO (lab2_2): implement user_vm_unmap to disable the mapping of the virtual pages
-  // in [va, va+size], and free the corresponding physical pages used by the virtual
-  // addresses when if 'free' (the last parameter) is not zero.
-  // basic idea here is to first locate the PTEs of the virtual pages, and then reclaim
-  // (use free_page() defined in pmm.c) the physical pages. lastly, invalidate the PTEs.
-  // as naive_free reclaims only one page at a time, you only need to consider one page
-  // to make user/app_naive_malloc to behave correctly.
-  //panic( "You have to implement user_vm_unmap to free pages using naive_free in lab2_2.\n" );
-  // Check parameters
-  if (size == 0 || (va % PGSIZE) != 0) {
-    return;  // Invalid parameters
-  }
-  
-  uint64 a = va;
-  uint64 last = va + size;
-  pte_t *pte;
-  
-  // Unmap all pages in the range
-  for (; a < last; a += PGSIZE) {
-    uint64 offset = a & 0xFFF;
-    uint64 vpn[3];
-    vpn[2] = (a >> 30) & 0x1FF;
-    vpn[1] = (a >> 21) & 0x1FF;
-    vpn[0] = (a >> 12) & 0x1FF;
-    
-    pte_t *current_table = (pte_t *)page_dir;
-    
-    // Walk 3-level page table
-    for (int level = 2; level >= 0; level--) {
-      pte = &current_table[vpn[level]];
-      
-      if (pte == 0 || (*pte & PTE_V) == 0) {
-        // Page table entry not valid
-        break;
-      }
-      
-      if (level == 0) {
-        // Leaf PTE found
-        if (free) {
-          uint64 pa = (*pte >> 10) << 12;  // Physical page address
-          
-          // Free physical page
-          if (pa != 0) {
-            free_page((void *)pa);
-          }
-        }
-        
-        // Clear PTE
-        *pte = 0;
-        break;
-      }
-      
-      // Get next level page table
-      uint64 next_table_pa = (*pte >> 10) << 12;
-      current_table = (pte_t *)next_table_pa;
+  if (size == 0) return;
+
+  uint64 a = ROUNDDOWN(va, PGSIZE);
+  uint64 last = ROUNDDOWN(va + size - 1, PGSIZE);
+
+  for (; a <= last; a += PGSIZE) {
+    pte_t *pte = page_walk(page_dir, a, 0);
+    if (pte == 0 || (*pte & PTE_V) == 0) continue;
+
+    if (free) {
+      free_page((void *)PTE2PA(*pte));
     }
+    *pte = 0;
   }
 }
 
