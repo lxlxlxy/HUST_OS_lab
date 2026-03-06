@@ -34,6 +34,10 @@ ssize_t sys_user_print(const char* buf, size_t n) {
 //
 ssize_t sys_user_exit(uint64 code) {
   sprint("User exit with code:%d.\n", code);
+  if (current->parent && current->parent->status == BLOCKED &&
+      current->parent->wait_pid == (int)current->pid) {
+    insert_to_ready_queue(current->parent);
+  }
   // reclaim the current process, and reschedule. added @lab3_1
   free_process( current );
   schedule();
@@ -95,6 +99,30 @@ ssize_t sys_user_yield() {
   insert_to_ready_queue(current);
   schedule();
   return 0;
+}
+
+//
+// kernel entry point of exec.
+//
+ssize_t sys_user_exec(char *pathva, char *argva) {
+  char *pathpa = (char *)user_va_to_pa((pagetable_t)(current->pagetable), pathva);
+  char *argpa = (char *)user_va_to_pa((pagetable_t)(current->pagetable), argva);
+  if (pathpa == 0 || argpa == 0) return -1;
+
+  char path[128];
+  char arg[256];
+  safestrcpy(path, pathpa, sizeof(path));
+  safestrcpy(arg, argpa, sizeof(arg));
+  if (path[0] == '\0') return -1;
+
+  return do_exec(current, path, arg);
+}
+
+//
+// kernel entry point of wait.
+//
+ssize_t sys_user_wait(int pid) {
+  return do_wait(current, pid);
 }
 
 //
@@ -234,6 +262,10 @@ long do_syscall(long a0, long a1, long a2, long a3, long a4, long a5, long a6, l
       return sys_user_fork();
     case SYS_user_yield:
       return sys_user_yield();
+    case SYS_user_exec:
+      return sys_user_exec((char *)a1, (char *)a2);
+    case SYS_user_wait:
+      return sys_user_wait(a1);
     // added @lab4_1
     case SYS_user_open:
       return sys_user_open((char *)a1, a2);

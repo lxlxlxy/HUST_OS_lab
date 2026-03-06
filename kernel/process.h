@@ -85,6 +85,8 @@ typedef struct process_t {
   int status;
   // parent process
   struct process_t *parent;
+  // pid that this process is waiting for (-1 means not waiting)
+  int wait_pid;
   // next queue element
   struct process_t *queue_next;
 
@@ -106,6 +108,10 @@ process* alloc_process();
 int free_process( process* proc );
 // fork a child from parent
 int do_fork(process* parent);
+// replace current process image with a new elf and one string argument
+int do_exec(process* proc, const char *path, const char *arg);
+// wait for a child process to exit
+int do_wait(process* parent, int pid);
 
 // current running process
 extern process* current;

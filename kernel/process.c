@@ -16,6 +16,7 @@
 #include "pmm.h"
 #include "memlayout.h"
 #include "sched.h"
+#include "util/functions.h"
 #include "spike_interface/spike_utils.h"
 
 //Two functions defined in kernel/usertrap.S
@@ -79,6 +80,7 @@ void init_proc_pool() {
   for (int i = 0; i < NPROC; ++i) {
     procs[i].status = FREE;
     procs[i].pid = i;
+    procs[i].wait_pid = -1;
   }
 }
 
@@ -156,6 +158,7 @@ process* alloc_process() {
   sprint("in alloc_proc. build proc_file_management successfully.\n");
 
   // return after initialization.
+  procs[i].wait_pid = -1;
   return &procs[i];
 }
 
@@ -195,7 +198,7 @@ int do_fork( process* parent)
         memcpy( (void*)lookup_pa(child->pagetable, child->mapped_info[STACK_SEGMENT].va),
           (void*)lookup_pa(parent->pagetable, parent->mapped_info[i].va), PGSIZE );
         break;
-      case HEAP_SEGMENT:
+      case HEAP_SEGMENT:{
         // build a same heap for child process.
 
         // convert free_pages_address into a filter to skip reclaimed blocks in the heap
@@ -225,6 +228,7 @@ int do_fork( process* parent)
         // copy the heap manager from parent to child
         memcpy((void*)&child->user_heap, (void*)&parent->user_heap, sizeof(parent->user_heap));
         break;
+      }
       case CODE_SEGMENT:
         // TODO (lab3_1): implment the mapping of child code segment to parent's
         // code segment.
@@ -272,7 +276,112 @@ int do_fork( process* parent)
   child->status = READY;
   child->trapframe->regs.a0 = 0;
   child->parent = parent;
+  child->wait_pid = -1;
   insert_to_ready_queue( child );
 
   return child->pid;
+}
+
+static int copy_to_user(process *proc, uint64 dst_va, const void *src, uint64 len) {
+  const char *src_bytes = (const char *)src;
+  for (uint64 i = 0; i < len; i++) {
+    uint64 va = dst_va + i;
+    uint64 pa = lookup_pa(proc->pagetable, va);
+    if (pa == 0) return -1;
+    ((char *)pa)[va - ROUNDDOWN(va, PGSIZE)] = src_bytes[i];
+  }
+  return 0;
+}
+
+static int setup_exec_argument(process *proc, const char *arg) {
+  uint64 sp = USER_STACK_TOP;
+  uint64 arg_len = strlen(arg) + 1;
+
+  // keep enough room for argument string and argv pointers in one stack page
+  if (arg_len + 64 > PGSIZE) return -1;
+
+  sp -= arg_len;
+  sp &= ~((uint64)0x7);
+  uint64 arg_va = sp;
+  if (copy_to_user(proc, arg_va, arg, arg_len) < 0) return -1;
+
+  uint64 argv[2];
+  argv[0] = arg_va;
+  argv[1] = 0;
+  sp -= sizeof(argv);
+  sp &= ~((uint64)0xf);
+  uint64 argv_va = sp;
+  if (copy_to_user(proc, argv_va, argv, sizeof(argv)) < 0) return -1;
+
+  proc->trapframe->regs.sp = sp;
+  proc->trapframe->regs.a1 = argv_va;
+  return 0;
+}
+
+int do_exec(process *proc, const char *path, const char *arg) {
+  if (proc == 0 || path == 0 || arg == 0) return -1;
+
+  uint64 stack_va = proc->mapped_info[STACK_SEGMENT].va;
+  uint64 stack_pa = lookup_pa(proc->pagetable, stack_va);
+  if (stack_pa == 0) return -1;
+
+  for (int i = 0; i < proc->total_mapped_region; i++) {
+    mapped_region *mr = &proc->mapped_info[i];
+    if (mr->npages == 0) continue;
+    if (mr->seg_type == CODE_SEGMENT) {
+      user_vm_unmap(proc->pagetable, mr->va, (uint64)mr->npages * PGSIZE, 0);
+    } else if (mr->seg_type == DATA_SEGMENT) {
+      user_vm_unmap(proc->pagetable, mr->va, (uint64)mr->npages * PGSIZE, 1);
+    }
+  }
+
+  if (proc->user_heap.heap_top > proc->user_heap.heap_bottom) {
+    user_vm_unmap(proc->pagetable, proc->user_heap.heap_bottom,
+                  proc->user_heap.heap_top - proc->user_heap.heap_bottom, 1);
+  }
+
+  memset((void *)stack_pa, 0, PGSIZE);
+
+  memset(proc->mapped_info, 0, PGSIZE);
+  proc->mapped_info[STACK_SEGMENT].va = USER_STACK_TOP - PGSIZE;
+  proc->mapped_info[STACK_SEGMENT].npages = 1;
+  proc->mapped_info[STACK_SEGMENT].seg_type = STACK_SEGMENT;
+  proc->mapped_info[CONTEXT_SEGMENT].va = (uint64)proc->trapframe;
+  proc->mapped_info[CONTEXT_SEGMENT].npages = 1;
+  proc->mapped_info[CONTEXT_SEGMENT].seg_type = CONTEXT_SEGMENT;
+  proc->mapped_info[SYSTEM_SEGMENT].va = (uint64)trap_sec_start;
+  proc->mapped_info[SYSTEM_SEGMENT].npages = 1;
+  proc->mapped_info[SYSTEM_SEGMENT].seg_type = SYSTEM_SEGMENT;
+
+  proc->user_heap.heap_top = USER_FREE_ADDRESS_START;
+  proc->user_heap.heap_bottom = USER_FREE_ADDRESS_START;
+  proc->user_heap.free_pages_count = 0;
+  proc->mapped_info[HEAP_SEGMENT].va = USER_FREE_ADDRESS_START;
+  proc->mapped_info[HEAP_SEGMENT].npages = 0;
+  proc->mapped_info[HEAP_SEGMENT].seg_type = HEAP_SEGMENT;
+  proc->total_mapped_region = 4;
+
+  load_bincode_from_host_elf(proc, (char *)path);
+  if (setup_exec_argument(proc, arg) < 0) return -1;
+
+  return 1;  // argc
+}
+
+int do_wait(process *parent, int pid) {
+  if (pid < 0 || pid >= NPROC) return -1;
+
+  process *child = &procs[pid];
+  if (child->parent != parent) return -1;
+
+  while (child->status != ZOMBIE) {
+    parent->status = BLOCKED;
+    parent->wait_pid = pid;
+    schedule();
+  }
+
+  parent->wait_pid = -1;
+  child->status = FREE;
+  child->parent = 0;
+  child->queue_next = 0;
+  return 0;
 }
